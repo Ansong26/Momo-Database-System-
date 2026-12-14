@@ -1,0 +1,21 @@
+# System files
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Editor folders
+.vscode/
+.idea/
+
+# Never commit passwords or connection settings
+.env
+*.cnf
+my.ini
+
+# Database dumps and backups
+*.dump
+*.bak
+
+# Original XML export with real names stays private
+modified_sms_v2.xml
+*.xml
