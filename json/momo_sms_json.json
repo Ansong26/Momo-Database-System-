@@ -1,0 +1,441 @@
+{
+  "$schema_info": {
+    "database": "momo_sms",
+    "version": "2.0",
+    "description": "JSON schemas, SQL-to-JSON mapping, entity examples, and nested API response payloads for the momo_sms database"
+  },
+  "sql_to_json_mapping": {
+    "overview": "Normalized relational tables in momo_sms serialize into nested JSON API payloads by embedding 1:1 parent lookups as objects and 1:N / M:N junction tables as arrays.",
+    "table_mappings": [
+      {
+        "sql_table": "Transactions",
+        "json_path": "$ (root transaction object)",
+        "relationship_handling": "Primary root object; DECIMAL(15,2) -> number, DATETIME -> ISO-8601 string, ENUM -> uppercase string",
+        "columns": {
+          "transaction_id": "transaction_id (integer)",
+          "external_tx_id": "external_tx_id (string | null)",
+          "amount": "amount (number)",
+          "fee": "fee (number)",
+          "currency": "currency (string)",
+          "status": "status (string)",
+          "transaction_datetime": "transaction_datetime (ISO-8601 string)"
+        }
+      },
+      {
+        "sql_table": "Transaction_Categories",
+        "json_path": "$.category",
+        "relationship_handling": "Many-to-One FK (Transactions.category_id) embedded as a single nested object",
+        "columns": {
+          "category_id": "category.category_id",
+          "category_name": "category.category_name",
+          "ussd_prefix": "category.ussd_prefix",
+          "description": "category.description"
+        }
+      },
+      {
+        "sql_table": "Fee_Tiers",
+        "json_path": "$.fee_tier",
+        "relationship_handling": "Nullable Many-to-One FK (Transactions.fee_tier_id) embedded as a nested object or null for incoming transfers",
+        "columns": {
+          "fee_tier_id": "fee_tier.fee_tier_id",
+          "min_amount": "fee_tier.min_amount",
+          "max_amount": "fee_tier.max_amount",
+          "fee_amount": "fee_tier.fee_amount"
+        }
+      },
+      {
+        "sql_table": "Transaction_Senders + Users + Wallets",
+        "json_path": "$.sender",
+        "relationship_handling": "1:1 unique junction row joined with Users and Wallets into a nested sender object",
+        "columns": {
+          "transaction_sender_id": "sender.transaction_sender_id",
+          "user_id / full_name / phone_number / account_code / user_type": "sender.user.*",
+          "wallet_id / wallet_type / currency": "sender.wallet.*",
+          "balance_after": "sender.wallet.balance_after"
+        }
+      },
+      {
+        "sql_table": "Transaction_Receivers + Users + Wallets",
+        "json_path": "$.receivers[]",
+        "relationship_handling": "1:N junction table serialized as an array of receiver objects to support multi-recipient disbursements",
+        "columns": {
+          "transaction_receiver_id": "receivers[].transaction_receiver_id",
+          "user_id / full_name / phone_number / account_code / user_type": "receivers[].user.*",
+          "wallet_id": "receivers[].wallet",
+          "balance_after": "receivers[].balance_after"
+        }
+      },
+      {
+        "sql_table": "Transaction_Tags + Tags",
+        "json_path": "$.tags[]",
+        "relationship_handling": "M:N junction table flattened into an array of tag objects including assignment timestamp",
+        "columns": {
+          "tag_id": "tags[].tag_id",
+          "tag_name": "tags[].tag_name",
+          "assigned_at": "tags[].assigned_at"
+        }
+      },
+      {
+        "sql_table": "Messages",
+        "json_path": "$.source_message",
+        "relationship_handling": "1:1 FK (Transactions.message_id) embedded as audit metadata preserving raw SMS text",
+        "columns": {
+          "message_id": "source_message.message_id",
+          "source_file": "source_message.source_file",
+          "xml_epoch_ms": "source_message.xml_epoch_ms",
+          "sender_address": "source_message.sender_address",
+          "sms_datetime": "source_message.sms_datetime",
+          "processing_status": "source_message.processing_status",
+          "raw_body": "source_message.raw_body"
+        }
+      },
+      {
+        "sql_table": "System_Logs",
+        "json_path": "$.processing_logs[]",
+        "relationship_handling": "1:N audit trail serialized as a chronological array of log entries",
+        "columns": {
+          "log_id": "processing_logs[].log_id",
+          "log_level": "processing_logs[].log_level",
+          "event_type": "processing_logs[].event_type",
+          "log_message": "processing_logs[].log_message",
+          "processed_at": "processing_logs[].processed_at"
+        }
+      }
+    ]
+  },
+  "entity_schemas": {
+    "Message": {
+      "type": "object",
+      "required": ["message_id", "source_file", "xml_epoch_ms", "sender_address", "raw_body", "sms_datetime", "processing_status"],
+      "properties": {
+        "message_id": { "type": "integer" },
+        "source_file": { "type": "string" },
+        "xml_epoch_ms": { "type": "integer" },
+        "sender_address": { "type": "string" },
+        "raw_body": { "type": "string" },
+        "sms_datetime": { "type": "string", "format": "date-time" },
+        "imported_at": { "type": "string", "format": "date-time" },
+        "processing_status": { "type": "string", "enum": ["PENDING", "PARSED", "FAILED", "IGNORED"] }
+      }
+    },
+    "User": {
+      "type": "object",
+      "required": ["user_id", "user_type"],
+      "properties": {
+        "user_id": { "type": "integer" },
+        "full_name": { "type": ["string", "null"] },
+        "phone_number": { "type": ["string", "null"] },
+        "account_code": { "type": ["string", "null"] },
+        "user_type": { "type": "string", "enum": ["ACCOUNT_OWNER", "INDIVIDUAL", "MERCHANT", "AGENT"] },
+        "created_at": { "type": "string", "format": "date-time" }
+      }
+    },
+    "Wallet": {
+      "type": "object",
+      "required": ["wallet_id", "user_id", "wallet_type", "currency", "current_balance"],
+      "properties": {
+        "wallet_id": { "type": "integer" },
+        "user_id": { "type": "integer" },
+        "wallet_type": { "type": "string", "enum": ["MAIN", "SAVINGS", "MERCHANT"] },
+        "currency": { "type": "string", "pattern": "^[A-Z]{3}$" },
+        "current_balance": { "type": "number", "minimum": 0 },
+        "balance_updated_at": { "type": ["string", "null"], "format": "date-time" },
+        "created_at": { "type": "string", "format": "date-time" }
+      }
+    },
+    "Transaction_Category": {
+      "type": "object",
+      "required": ["category_id", "category_name"],
+      "properties": {
+        "category_id": { "type": "integer" },
+        "category_name": { "type": "string" },
+        "ussd_prefix": { "type": ["string", "null"] },
+        "description": { "type": ["string", "null"] }
+      }
+    },
+    "Fee_Tier": {
+      "type": "object",
+      "required": ["fee_tier_id", "category_id", "min_amount", "max_amount", "fee_amount", "effective_from"],
+      "properties": {
+        "fee_tier_id": { "type": "integer" },
+        "category_id": { "type": "integer" },
+        "min_amount": { "type": "number", "minimum": 0 },
+        "max_amount": { "type": "number", "minimum": 0 },
+        "fee_amount": { "type": "number", "minimum": 0 },
+        "effective_from": { "type": "string", "format": "date" },
+        "effective_to": { "type": ["string", "null"], "format": "date" }
+      }
+    },
+    "Tag": {
+      "type": "object",
+      "required": ["tag_id", "tag_name"],
+      "properties": {
+        "tag_id": { "type": "integer" },
+        "tag_name": { "type": "string" }
+      }
+    },
+    "Transaction": {
+      "type": "object",
+      "required": ["transaction_id", "message_id", "category_id", "amount", "fee", "currency", "transaction_datetime", "status"],
+      "properties": {
+        "transaction_id": { "type": "integer" },
+        "message_id": { "type": "integer" },
+        "category_id": { "type": "integer" },
+        "fee_tier_id": { "type": ["integer", "null"] },
+        "external_tx_id": { "type": ["string", "null"] },
+        "amount": { "type": "number", "exclusiveMinimum": 0 },
+        "fee": { "type": "number", "minimum": 0 },
+        "currency": { "type": "string", "pattern": "^[A-Z]{3}$" },
+        "transaction_datetime": { "type": "string", "format": "date-time" },
+        "status": { "type": "string", "enum": ["COMPLETED", "FAILED", "PENDING"] }
+      }
+    },
+    "System_Log": {
+      "type": "object",
+      "required": ["log_id", "log_level", "event_type", "processed_at"],
+      "properties": {
+        "log_id": { "type": "integer" },
+        "message_id": { "type": ["integer", "null"] },
+        "transaction_id": { "type": ["integer", "null"] },
+        "source_file": { "type": ["string", "null"] },
+        "log_level": { "type": "string", "enum": ["INFO", "WARNING", "ERROR"] },
+        "event_type": { "type": "string" },
+        "log_message": { "type": ["string", "null"] },
+        "processed_at": { "type": "string", "format": "date-time" }
+      }
+    }
+  },
+  "entity_examples": {
+    "Message": {
+      "message_id": 15,
+      "source_file": "modified_sms_v2.xml",
+      "xml_epoch_ms": 1716723067339,
+      "sender_address": "M-Money",
+      "raw_body": "*162*TxId:14103506143*S*Your payment of 4000 RWF to MTN Cash Power with token 72962-79980-44699-06073 has been completed at 2024-05-26 13:31:00. Fee was 0 RWF. Your new balance: 800 RWF . Message: - -. *EN#",
+      "sms_datetime": "2024-05-26T13:31:00Z",
+      "imported_at": "2024-05-26T13:31:10Z",
+      "processing_status": "PARSED"
+    },
+    "User": {
+      "user_id": 1,
+      "full_name": "Claudine Mukamana",
+      "phone_number": "*********036",
+      "account_code": "36521838",
+      "user_type": "ACCOUNT_OWNER",
+      "created_at": "2024-05-10T16:30:00Z"
+    },
+    "Wallet": {
+      "wallet_id": 1,
+      "user_id": 1,
+      "wallet_type": "MAIN",
+      "currency": "RWF",
+      "current_balance": 2401.0,
+      "balance_updated_at": "2024-11-23T13:23:44Z",
+      "created_at": "2024-05-10T16:30:00Z"
+    },
+    "Transaction_Category": {
+      "category_id": 6,
+      "category_name": "Bill Payment",
+      "ussd_prefix": "*162*",
+      "description": "Electricity (Cash Power), water and other bills"
+    },
+    "Fee_Tier": {
+      "fee_tier_id": 16,
+      "category_id": 2,
+      "min_amount": 20001.0,
+      "max_amount": 1000000.0,
+      "fee_amount": 1100.0,
+      "effective_from": "2024-01-01",
+      "effective_to": null
+    },
+    "Tag": {
+      "tag_id": 1,
+      "tag_name": "electricity"
+    },
+    "Transaction": {
+      "transaction_id": 14,
+      "message_id": 15,
+      "category_id": 6,
+      "fee_tier_id": 14,
+      "external_tx_id": "14103506143",
+      "amount": 4000.0,
+      "fee": 0.0,
+      "currency": "RWF",
+      "transaction_datetime": "2024-05-26T13:31:00Z",
+      "status": "COMPLETED"
+    },
+    "System_Log": {
+      "log_id": 16,
+      "message_id": 15,
+      "transaction_id": 14,
+      "source_file": null,
+      "log_level": "INFO",
+      "event_type": "PARSE_OK",
+      "log_message": "Parsed as Bill Payment",
+      "processed_at": "2024-05-26T13:31:10Z"
+    }
+  },
+  "complex_api_responses": {
+    "bill_payment_with_multiple_tags": {
+      "transaction_id": 14,
+      "external_tx_id": "14103506143",
+      "amount": 4000.0,
+      "fee": 0.0,
+      "total_debited": 4000.0,
+      "currency": "RWF",
+      "status": "COMPLETED",
+      "transaction_datetime": "2024-05-26T13:31:00Z",
+      "category": {
+        "category_id": 6,
+        "category_name": "Bill Payment",
+        "ussd_prefix": "*162*",
+        "description": "Electricity (Cash Power), water and other bills"
+      },
+      "fee_tier": {
+        "fee_tier_id": 14,
+        "min_amount": 1.0,
+        "max_amount": 10000000.0,
+        "fee_amount": 0.0,
+        "fee_verified": true
+      },
+      "sender": {
+        "transaction_sender_id": 14,
+        "user": {
+          "user_id": 1,
+          "full_name": "Claudine Mukamana",
+          "phone_number": "*********036",
+          "account_code": "36521838",
+          "user_type": "ACCOUNT_OWNER"
+        },
+        "wallet": {
+          "wallet_id": 1,
+          "wallet_type": "MAIN",
+          "currency": "RWF",
+          "balance_after": 800.0
+        }
+      },
+      "receivers": [
+        {
+          "transaction_receiver_id": 14,
+          "user": {
+            "user_id": 10,
+            "full_name": "MTN Cash Power",
+            "phone_number": null,
+            "account_code": null,
+            "user_type": "MERCHANT"
+          },
+          "wallet": null,
+          "balance_after": null
+        }
+      ],
+      "tags": [
+        {
+          "tag_id": 1,
+          "tag_name": "electricity",
+          "assigned_at": "2024-05-26T13:31:10Z"
+        },
+        {
+          "tag_id": 2,
+          "tag_name": "bills",
+          "assigned_at": "2024-05-26T13:31:10Z"
+        }
+      ],
+      "source_message": {
+        "message_id": 15,
+        "source_file": "modified_sms_v2.xml",
+        "xml_epoch_ms": 1716723067339,
+        "sender_address": "M-Money",
+        "sms_datetime": "2024-05-26T13:31:00Z",
+        "processing_status": "PARSED",
+        "raw_body": "*162*TxId:14103506143*S*Your payment of 4000 RWF to MTN Cash Power with token 72962-79980-44699-06073 has been completed at 2024-05-26 13:31:00. Fee was 0 RWF. Your new balance: 800 RWF . Message: - -. *EN#"
+      },
+      "processing_logs": [
+        {
+          "log_id": 16,
+          "log_level": "INFO",
+          "event_type": "PARSE_OK",
+          "log_message": "Parsed as Bill Payment",
+          "processed_at": "2024-05-26T13:31:10Z"
+        }
+      ]
+    },
+    "cash_out_50k_with_tier_16": {
+      "transaction_id": 19,
+      "external_tx_id": "17006777609",
+      "amount": 50000.0,
+      "fee": 1100.0,
+      "total_debited": 51100.0,
+      "currency": "RWF",
+      "status": "COMPLETED",
+      "transaction_datetime": "2024-11-23T13:23:44Z",
+      "category": {
+        "category_id": 2,
+        "category_name": "Cash Out",
+        "ussd_prefix": null,
+        "description": "Cash withdrawn from an agent"
+      },
+      "fee_tier": {
+        "fee_tier_id": 16,
+        "min_amount": 20001.0,
+        "max_amount": 1000000.0,
+        "fee_amount": 1100.0,
+        "fee_verified": true
+      },
+      "sender": {
+        "transaction_sender_id": 19,
+        "user": {
+          "user_id": 1,
+          "full_name": "Claudine Mukamana",
+          "phone_number": "*********036",
+          "account_code": "36521838",
+          "user_type": "ACCOUNT_OWNER"
+        },
+        "wallet": {
+          "wallet_id": 1,
+          "wallet_type": "MAIN",
+          "currency": "RWF",
+          "balance_after": 2401.0
+        }
+      },
+      "receivers": [
+        {
+          "transaction_receiver_id": 19,
+          "user": {
+            "user_id": 9,
+            "full_name": "Agent Solange",
+            "phone_number": "250790777777",
+            "account_code": null,
+            "user_type": "AGENT"
+          },
+          "wallet": null,
+          "balance_after": null
+        }
+      ],
+      "tags": [
+        {
+          "tag_id": 6,
+          "tag_name": "cash_withdrawal",
+          "assigned_at": "2024-11-23T13:23:52Z"
+        }
+      ],
+      "source_message": {
+        "message_id": 21,
+        "source_file": "modified_sms_v2.xml",
+        "xml_epoch_ms": 1732361032157,
+        "sender_address": "M-Money",
+        "sms_datetime": "2024-11-23T13:23:44Z",
+        "processing_status": "PARSED",
+        "raw_body": "You Claudine Mukamana (*********036) have via agent: Agent Solange (250788999999), withdrawn 50000 RWF from your mobile money account: 36521838 at 2024-11-23 13:23:44 and you can now collect your money in cash. Your new balance: 2401 RWF. Fee paid: 1100 RWF. Message from agent: 1. Financial Transaction Id: 17006777609."
+      },
+      "processing_logs": [
+        {
+          "log_id": 22,
+          "log_level": "INFO",
+          "event_type": "PARSE_OK",
+          "log_message": "Parsed as Cash Out",
+          "processed_at": "2024-11-23T13:23:52Z"
+        }
+      ]
+    }
+  }
+}
