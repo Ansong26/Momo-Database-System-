@@ -1,73 +1,154 @@
-# MoMo SMS Database (momo_sms)
+# MoMo SMS Database
 
-A MySQL 8 database that stores MTN MoMo Rwanda SMS messages and the transactions read from them. It has 11 tables and 1 view, and it is tested with create, read, update and delete tests, sample queries and eight constraint tests.
+A MySQL 8 database that turns MTN MoMo Rwanda SMS messages into structured, searchable transactions.
 
-## Team
+Every MoMo payment ends with an SMS. The amount, fee, balance, people and date are all in there, but buried in a sentence. We designed a database that stores each SMS untouched, pulls the transaction out of it, and keeps the rules that real money needs: no zero amounts, no negative balances, no duplicate transactions.
 
-| Member | Main work |
-|---|---|
-| Leslie Mugiraneza | SQL scripts, fixes and fee bands, technical report |
-| Angel | CRUD tests and constraint tests |
-| Fortunate | CRUD tests and constraint tests |
-| Thierry | JSON examples and SQL-to-JSON mapping |
-| Deborah Russell | ERD and rationale upload, fresh install test |
-| Whole team | ERD design, extra entities, fee rules and design rationale |
+**Group C** · Enterprise Web Development · Facilitator: Chris Bergue
 
-## Repository structure
+## What's inside
+
+- **11 tables** and **1 view** (`vw_transaction_details`)
+- **Sample data** from 21 real messages in `modified_sms_v2.xml`
+- **CRUD tests**, **8 constraint tests** and **5 sample queries**
+- **JSON modelling**: how the tables become nested API responses
+
+## Project structure
 
 ```
-momo-sms-database/
-├── README.md                     this file
-├── DATABASE_GUIDE.md             step-by-step setup and testing
-├── .gitignore
+Momo-Database-System-/
+├── README.md
 ├── database/
-│   ├── database_setup.sql        builds the tables, view and sample data
-│   └── crud_tests.sql            CRUD tests, sample queries, JSON query, constraint tests
+│   ├── database_setup.sql     builds the database, the view and the sample data
+│   └── crud_tests.sql         CRUD tests, sample queries, JSON query, constraint tests
 ├── json/
-│   └── momo_sms_json.json        SQL-to-JSON mapping, schemas, examples, nested responses
+│   └── momo_sms_json.json     SQL-to-JSON mapping, schemas, examples, full transactions
 ├── docs/
-│   ├── erd.png                   ERD version 2
-│   ├── design_rationale.md       why we designed it this way
-│   └── MoMo_SMS_Database_Technical_Report.pdf
-└── screenshots/
-    ├── setup/                    script run, row counts, Schemas panel
-    ├── crud/                     create, read, update and delete results
-    ├── queries/                  sample query results
-    ├── constraint_tests/         the eight constraint tests
-    └── json/                     JSON query and output
+│   ├── erd.png                ERD (version 2)
+│   ├── design_rationale.md    why we designed it this way
+│   └── MoMo_SMS_Database_Design_Document.pdf
+└── screenshots/               test results from MySQL Workbench
 ```
 
-## Database
+## Requirements
+
+- **MySQL 8.0.16 or newer.** Older versions ignore CHECK constraints. We used MySQL Community Server 8.0.46.
+- **MySQL Workbench**, or the `mysql` command line.
+
+## How to run it
+
+### 1. Build the database
+
+**In MySQL Workbench:** File > Open SQL Script > `database/database_setup.sql`, then click the lightning bolt.
+
+**From the command line:**
+```
+mysql -u root -p
+source C:/path/to/Momo-Database-System-/database/database_setup.sql
+```
+
+The first line drops any old `momo_sms` database, so you can run it as many times as you like.
+
+The last result shows the row count of each table:
+
+| Table | Rows |
+|---|---|
+| Messages | 21 |
+| Users | 12 |
+| Transaction_Categories | 8 |
+| Tags | 6 |
+| Wallets | 5 |
+| Fee_Tiers | 16 |
+| Transactions | 19 |
+| Transaction_Senders | 19 |
+| Transaction_Receivers | 19 |
+| Transaction_Tags | 7 |
+| System_Logs | 22 |
+
+### 2. Run the tests
+
+Open `database/crud_tests.sql` and click the lightning bolt. It creates a test transaction, reads it back, updates it and deletes it, then cleans up after itself so it can be run again.
+
+### 3. Run the constraint tests
+
+The 8 tests at the bottom of `crud_tests.sql` are commented out, because each one is meant to fail. To run one:
+
+1. Remove the `--` from its statement line only (leave the description line commented).
+2. Put your cursor on that line and press **Ctrl+Enter**.
+3. MySQL should reject it with the error below.
+
+| Test | Rule | Expected error |
+|---|---|---|
+| 6a | Amount of zero | 3819 CHECK violated |
+| 6b | Same TxId twice | 1062 Duplicate entry |
+| 6c | Category that doesn't exist | 1452 Foreign key fails |
+| 6d | Delete a category in use | 1451 Foreign key fails |
+| 6e | Negative wallet balance | 3819 CHECK violated |
+| 6f | Fee band minimum above maximum | 3819 CHECK violated |
+| 6g | Same SMS imported twice | 1062 Duplicate entry |
+| 6h | Invalid status | 1265 Data truncated |
+
+## The database
 
 | Table | What it stores |
 |---|---|
 | Messages | Every SMS from the XML, text kept unchanged |
 | Users | People, shops and agents |
-| Transaction_Categories | Kinds of transaction (Transfer, Cash Out, Bill Payment and others) |
-| Tags | Optional labels such as electricity or family |
-| Wallets | Accounts that hold money |
-| Fee_Tiers | Fee bands per category and amount range |
-| Transactions | One row per money movement (main table) |
+| Transaction_Categories | Transfer, Cash Out, Cash In, Bill Payment and more |
+| Tags | Labels such as electricity or family |
+| Wallets | Accounts that hold money; a user can have several |
+| Fee_Tiers | MoMo's fee bands per category and amount range |
+| Transactions | One row per money movement (the main table) |
 | Transaction_Senders | Who sent each transaction |
-| Transaction_Receivers | Who received each transaction |
-| Transaction_Tags | Junction table between Transactions and Tags |
-| System_Logs | What happened while processing each SMS |
-| vw_transaction_details (view) | Each transaction as one row with category, sender and receiver |
+| Transaction_Receivers | Who received it (junction table) |
+| Transaction_Tags | Which tags are on which transaction (junction table) |
+| System_Logs | What happened while each SMS was processed |
 
-Rules include foreign keys (RESTRICT, CASCADE, SET NULL), CHECK constraints (amount above 0, no negative balances or fees, valid fee bands), UNIQUE keys (no duplicate SMS or TxId) and ENUM status values.
+Tables are created parents first, so every foreign key points at a table that already exists.
 
-## Quick start
+**Rules the database enforces:**
+- **Foreign keys** with RESTRICT, CASCADE and SET NULL, chosen per relationship
+- **CHECK constraints**: amounts above 0, no negative fees or balances, valid fee bands, three-letter currency codes
+- **UNIQUE keys**: no duplicate SMS, no duplicate TxId, one sender per transaction
+- **ENUM** values for statuses and types
+- **Indexes** on the columns we search most: dates, status, category, user and wallet
 
-You need MySQL 8.0.16 or newer.
+## Sample data
 
-1. In MySQL Workbench, open `database/database_setup.sql` and click the lightning bolt.
-2. The last result shows the row count of each table: Messages 21, Users 12, Wallets 5, Transaction_Categories 8, Fee_Tiers 16, Tags 6, Transactions 19, Transaction_Senders 19, Transaction_Receivers 19, Transaction_Tags 7, System_Logs 22.
-3. Open `database/crud_tests.sql` and click the lightning bolt. Each SELECT opens a numbered result tab (Result #1 to #13).
+The 21 messages are real SMS from `modified_sms_v2.xml`, picked so every kind of SMS and every fee band appears at least once. 19 are money transactions. The other two are a one-time password and a reversal notice we couldn't read, which are kept in Messages and logged.
 
-Full steps, including the command line and the constraint tests, are in [DATABASE_GUIDE.md](DATABASE_GUIDE.md).
+## JSON
 
-## Documentation
+`json/momo_sms_json.json` shows how a transaction would be sent by an API: a mapping from each table to its place in the JSON, a schema and example for each entity, and two complete nested transactions (a Cash Power bill payment and a 50,000 RWF Cash Out).
 
-- [docs/erd.png](docs/erd.png): the ERD
-- [docs/design_rationale.md](docs/design_rationale.md): our design rationale
-- `docs/MoMo_SMS_Database_Technical_Report.pdf`: the full technical report
+## Team
+
+| Member | Main work |
+|---|---|
+| Leslie Mugiraneza | SQL scripts (setup, fixes after testing, fee bands) and the design document |
+| Thierry Muhire | JSON examples and SQL-to-JSON mapping |
+| Bright Angel Kalungi | CRUD tests and constraint tests |
+| Ansong Fortunate | CRUD tests, constraint tests and the repository |
+| Deborah Russell-Abia | ERD and rationale upload, proofreading, fresh install test |
+
+The ERD, the extra entities, the fee rules and the design rationale were done by the whole team together.
+
+## Participation and attendance
+
+Our full task tracker and meeting log: [BSE Team Task Sheet - EWD - Group C (formative 1)](https://docs.google.com/spreadsheets/d/1nDGDecunhRfqhohpSyzEIAqr3HFUIrYXDoVHd8jbyyk/edit?usp=sharing)
+
+We met three times a week, on Mondays, Wednesdays and Thursdays.
+
+| Date | Agenda | Facilitator | Attendance |
+|---|---|---|---|
+| Mon 30/11/2026 | Kick-off: brief, rubric and the XML file | Leslie Mugiraneza | All 5 |
+| Wed 02/12/2026 | ERD design (in person) | Thierry Muhire | All 5 |
+| Thu 03/12/2026 | Fee rules and ERD review | Bright Angel Kalungi | All 5 |
+| Mon 07/12/2026 | Progress check: setup script and JSON | Ansong Fortunate | All 5 |
+| Wed 09/12/2026 | Testing in MySQL Workbench | Deborah Russell-Abia | All 5 |
+| Thu 10/12/2026 | Rationale and report plan | Thierry Muhire | All 5 |
+| Mon 14/12/2026 | Final review before submission | Bright Angel Kalungi | All 5 |
+
+## AI use
+
+The SQL file headers note that AI helped draft them. Our full AI Usage Log is in section 12 of the design document.
